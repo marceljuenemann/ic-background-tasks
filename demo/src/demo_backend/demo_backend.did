@@ -1,1 +1,4 @@
-service : { traditional : (nat64) -> (nat64) }
+service : {
+  expensive_async : (nat64) -> (int32);
+  expensive_traditional : (nat64) -> ();
+}
