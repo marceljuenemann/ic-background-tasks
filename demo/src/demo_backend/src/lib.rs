@@ -2,7 +2,7 @@ use std::{ops::ControlFlow, time::Duration};
 
 use alloy::primitives::{keccak256};
 
-use crate::{icp_promise::delay};
+use crate::ic_promise::{delay, spawn};
 
 /*
 TODO:
@@ -38,37 +38,40 @@ fn expensive_traditional(n: u64) {
 #[ic_cdk::update]
 async fn expensive_async(n: u64) -> i32 {
     ic_cdk::println!("[canister method] enter");
-    delay(Duration::from_secs(2)).then( move |_| {
-        ic_cdk::println!("Delay entered");
-        for i in 0..n {
-            expensive_call();
-        }
-        ic_cdk::println!("Delay finished");
-    });
-    ic_cdk::println!("[canister method] enter");
-    12
 
-    ControlFlow
+    spawn()
+        .then(|_| ic_cdk::println!("Spawned") )
+        .delay(Duration::from_secs(2))
+        .then(move |_| {
+            ic_cdk::println!("Executing a call");
+            expensive_call();
+        });
+
+    ic_cdk::println!("[canister method] exit");
+    12
 }
 
-fn 
 
 
-mod icp_promise {
+mod ic_promise {
     use core::panic;
     use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use ic_cdk_timers::set_timer;
 
 
-    pub fn delay(delay: Duration) -> Promise<()> {
+    pub fn delay(duration: Duration) -> Promise<()> {
         let promise = Promise::<()>::new();
         let promise_copy = promise.clone();
-        set_timer(delay, async move {
+        set_timer(duration, async move {
             // TODO: Create a top level resolve to make things cleaner.
             promise_copy.0.borrow_mut().resolve(());
         });
         promise
+    }
+
+    pub fn spawn() -> Promise<()> {
+        delay(Duration::from_secs(0))
     }
 
     #[derive(Clone)]
@@ -80,6 +83,8 @@ mod icp_promise {
             Promise(Rc::new(RefCell::new(PromiseInner::new())))
         }
         
+        /// Returns a new Promise that applies the function `f` to the resolved value of this Promise.
+        // TODO: Add onPanic handler that returns Result<> to either catch or propagate errors.
         pub fn then<U: Clone + 'static>(self, f: impl FnOnce(T) -> U + 'static) -> Promise<U> {
             // TODO: I'm sure there is a more elegant way to do this cloning.
             let next1 = Rc::new(RefCell::new(PromiseInner::<U>::new()));
@@ -104,6 +109,24 @@ mod icp_promise {
                 }
             }
             Promise(next1)
+        }
+
+        /// Variant of `then` where the handler returns another Promise that is flattened.
+        pub fn then_promise<U: Clone + 'static>(self, f: impl FnOnce(T) -> Promise<U> + 'static) -> Promise<U> {
+            let next = Promise::<U>::new();
+            let next_clone = next.clone();
+            self.then(move |val| {
+                // TODO: Propagate rejections.
+                f(val).then(move |u| next_clone.0.borrow_mut().resolve(u))
+            });
+            next
+        }
+
+        /// Returns a new Promise that resolves to the same value after the specified delay.
+        pub fn delay(self, duration: Duration) -> Promise<T> {
+            self.then_promise(move |val| {
+                delay(duration).then(move |_| val)
+            })
         }
     }
 
