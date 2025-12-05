@@ -1,0 +1,15 @@
+[package]
+name = "ic-threads"
+version = "0.1.0"
+edition = "2021"
+authors = ["marceljuenemann"]
+description = "A Rust library crate"
+license = "Apache-2.0"
+
+[dependencies]
+
+[dev-dependencies]
+
+[lib]
+name = "ic_threads"
+path = "src/lib.rs"
