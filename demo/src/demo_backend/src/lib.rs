@@ -1,4 +1,30 @@
+use std::time::Duration;
+
 use alloy::primitives::{keccak256};
+
+use crate::{icp_promise::delay};
+
+/*
+TODO:
+- Support starting timers.
+- Support listening to timers? Maybe. Although just using context might also be good.
+- Maybe use a Promise API instead.
+- Support async calls from within threads. (IC way)
+- Support background async calls.
+- Support migrating background async calls to next timer.
+
+- Maybe rename it all to Job instead of Thread. Like a Job has a result.
+- Add data to the JobContext.
+
+*/
+
+
+/// Takes about one billion instructions to complete.
+fn expensive_call() {
+    for _ in 0..100_000 {
+        keccak256(b"ic-threads-demo");
+    }
+}
 
 #[ic_cdk::update]
 fn expensive_traditional(n: u64) {
@@ -11,87 +37,116 @@ fn expensive_traditional(n: u64) {
 
 #[ic_cdk::update]
 async fn expensive_async(n: u64) -> i32 {
-    let thread = ic_threads::spawn(move || {
+    ic_cdk::println!("[canister method] enter");
+    delay(Duration::from_secs(2)).then( move |_| {
+        ic_cdk::println!("Delay entered");
         for i in 0..n {
             expensive_call();
-            ic_cdk::println!("Performance coutner: {}", ic_cdk::api::performance_counter(0));
-            // insert a yield
         }
-        ic_cdk::println!("Completed {} expensive calls", n);
-        77
+        ic_cdk::println!("Delay finished");
     });
-    ic_cdk::println!("Awaiting thread");
-    let result = thread.await;
-    ic_cdk::println!("Thread returned {}", result);
-    result
+    ic_cdk::println!("[canister method] enter");
+    12
 }
 
-/// Takes about one billion instructions to complete.
-fn expensive_call() {
-    for _ in 0..100_000 {
-        keccak256(b"ic-threads-demo");
-    }
-}
-
-mod ic_threads {
-    use std::{future::Future, task::Waker, time::Duration};
+mod icp_promise {
+    use core::panic;
+    use std::{cell::RefCell, rc::Rc, time::Duration};
 
     use ic_cdk_timers::set_timer;
 
-    thread_local! {
-        static WAKER: std::cell::RefCell<Option<Waker>> = std::cell::RefCell::new(None);
-        static RESULT: std::cell::RefCell<Option<i32>> = std::cell::RefCell::new(None);
-    }
 
-    pub type ThreadId = i32;
-
-    pub fn spawn(f: impl FnOnce() -> i32 + 'static) -> Thread {
-        ic_cdk::println!("Thread scheduled");
-        set_timer(Duration::from_secs(0), async move {
-            ic_cdk::println!("Thread started");
-            f();
-            ic_cdk::println!("Thread finished. Storing result and invoking wakers...");
-            RESULT.replace(Some(69));
-            WAKER.with_borrow(|w| {
-                if let Some(waker) = &*w {
-                    ic_cdk::println!("Waking now!");
-                    waker.wake_by_ref();
-                }
-            });
-
+    pub fn delay(delay: Duration) -> Promise<()> {
+        let promise = Promise::<()>::new();
+        let promise_copy = promise.clone();
+        set_timer(delay, async move {
+            // TODO: Create a top level resolve to make things cleaner.
+            promise_copy.0.borrow_mut().resolve(());
         });
-        Thread{ id: 0 }
+        promise
     }
 
-    pub struct Thread {
-        id: ThreadId,
-    }
+    #[derive(Clone)]
+    pub struct Promise<T>(Rc<RefCell<PromiseInner<T>>>);
 
-    impl Future for Thread {
-        type Output = i32;
-
-        fn poll(
-            self: std::pin::Pin<&mut Self>,
-            _cx: &mut std::task::Context<'_>,
-        ) -> std::task::Poll<Self::Output> {
-            // For simplicity, we assume the thread is always ready.
-            ic_cdk::println!("Thread polled");
-            RESULT.with_borrow(|r| {
-                if let Some(result) = &*r {
-                    ic_cdk::println!("Result is ready: {}", result);
-                    std::task::Poll::Ready(*result)
-                } else {
-                    ic_cdk::println!("Result not ready, storing waker");
-                    WAKER.replace(Some(_cx.waker().clone()));
-                    std::task::Poll::Pending
+    // Helper methods on PromiseRef for nice API
+    impl<T: Clone + 'static> Promise<T> {
+        fn new() -> Self {
+            Promise(Rc::new(RefCell::new(PromiseInner::new())))
+        }
+        
+        pub fn then<U: Clone + 'static>(self, f: impl FnOnce(T) -> U + 'static) -> Promise<U> {
+            // TODO: I'm sure there is a more elegant way to do this cloning.
+            let next1 = Rc::new(RefCell::new(PromiseInner::<U>::new()));
+            let next2 = next1.clone();
+            let next3 = next1.clone();
+            let resolve = move |val: T| next2.borrow_mut().resolve(f(val));
+            let reject = move |err: String| next3.borrow_mut().reject(err);
+            
+            match self.0.borrow().state {
+                PromiseState::Pending => {
+                    self.0.borrow_mut().on_success.push(Box::new(resolve));
+                    self.0.borrow_mut().on_panic.push(Box::new(reject));
                 }
-            })
-        }  
+                PromiseState::Fulfilled => {
+                    resolve(self.0.borrow().value.clone().unwrap());
+                }
+                PromiseState::Rejected => {
+                    reject(self.0.borrow().error.clone().unwrap());
+                }
+            }
+            Promise(next1)
+        }
     }
 
+     enum PromiseState {
+        Pending,
+        Fulfilled,
+        Rejected,
+    }
 
+    struct PromiseInner<T> {
+        state: PromiseState,
+        value: Option<T>,
+        error: Option<String>,
+        on_success: Vec<Box<dyn FnOnce(T)>>,
+        on_panic: Vec<Box<dyn FnOnce(String)>>,
+    }
+
+    impl<T: Clone> PromiseInner<T> {
+        fn new() -> Self {
+            PromiseInner {
+                state: PromiseState::Pending,
+                value: None,
+                error: None,
+                on_success: vec![],
+                on_panic: vec![],
+            }
+        }
+
+        fn resolve(&mut self, value: T) {
+            if !matches!(self.state, PromiseState::Pending) {
+                panic!("Cannot resolve a non-pending promise");
+            }
+            self.state = PromiseState::Fulfilled;
+            self.value = Some(value.clone());
+            for callback in self.on_success.drain(..) {
+                callback(value.clone());
+            }
+        }
+
+        fn reject(&mut self, error: String) {
+            if !matches!(self.state, PromiseState::Pending) {
+                panic!("Cannot reject a non-pending promise");
+            }
+            self.state = PromiseState::Rejected;
+            self.error = Some(error.clone());
+            for callback in self.on_panic.drain(..) {
+                callback(error.clone());
+            }
+        }
+    }
 }
-
 
 // Enable Candid export
 ic_cdk::export_candid!();
