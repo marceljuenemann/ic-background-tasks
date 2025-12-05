@@ -1,4 +1,4 @@
-use std::time::Duration;
+use std::{ops::ControlFlow, time::Duration};
 
 use alloy::primitives::{keccak256};
 
@@ -47,7 +47,12 @@ async fn expensive_async(n: u64) -> i32 {
     });
     ic_cdk::println!("[canister method] enter");
     12
+
+    ControlFlow
 }
+
+fn 
+
 
 mod icp_promise {
     use core::panic;
@@ -83,23 +88,27 @@ mod icp_promise {
             let resolve = move |val: T| next2.borrow_mut().resolve(f(val));
             let reject = move |err: String| next3.borrow_mut().reject(err);
             
-            match self.0.borrow().state {
+            let state = self.0.borrow().state.clone();  // Drop the borrow after reading state
+            match state {
                 PromiseState::Pending => {
                     self.0.borrow_mut().on_success.push(Box::new(resolve));
                     self.0.borrow_mut().on_panic.push(Box::new(reject));
                 }
                 PromiseState::Fulfilled => {
-                    resolve(self.0.borrow().value.clone().unwrap());
+                    let value = self.0.borrow().value.clone().unwrap();
+                    resolve(value);
                 }
                 PromiseState::Rejected => {
-                    reject(self.0.borrow().error.clone().unwrap());
+                    let error = self.0.borrow().error.clone().unwrap();
+                    reject(error);
                 }
             }
             Promise(next1)
         }
     }
 
-     enum PromiseState {
+    #[derive(Clone)]
+    enum PromiseState {
         Pending,
         Fulfilled,
         Rejected,
