@@ -10,5 +10,12 @@ crate-type = ["cdylib"]
 
 [dependencies]
 candid = "0.10"
-ic-cdk = "0.18"
-ic-cdk-timers = "0.12" # Feel free to remove this dependency if you don't need timers
+ic-cdk = "0.19"
+
+# Fork of https://github.com/ic-alloy/ic-alloy.git for latest ic-cdk
+alloy = { git = "https://github.com/marceljuenemann/ic-alloy.git", default-features = false, features = [
+  "contract",
+  "icp",
+  "sol-types"
+]}
+getrandom = { version = "0.2.15", features = ["custom"] }

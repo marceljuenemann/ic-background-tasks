@@ -1,3 +1,1 @@
-service : {
-    "greet": (text) -> (text) query;
-}
+service : { traditional : (nat64) -> (nat64) }
