@@ -6,23 +6,24 @@ use crate::ic_promise::{delay, spawn};
 
 /*
 TODO:
-- Support starting timers.
-- Support listening to timers? Maybe. Although just using context might also be good.
-- Maybe use a Promise API instead.
-- Support async calls from within threads. (IC way)
-- Support background async calls.
-- Support migrating background async calls to next timer.
-
-- Maybe rename it all to Job instead of Thread. Like a Job has a result.
-- Add data to the JobContext.
-
+- then_async()
+- reset_instruction_counter()?
+- Promise.all()
+- Support cleanup? Maybe not needed at all if we don't store anything at all. References will clean up.
 */
 
 
 /// Takes about one billion instructions to complete.
 fn expensive_call() {
     for _ in 0..100_000 {
-        keccak256(b"ic-threads-demo");
+        keccak256(b"ic-promises-demo");
+    }
+}
+
+/// Takes about 30 billion instructions to complete.
+fn very_expensive_call() {
+    for _ in 0..30 {
+        expensive_call();
     }
 }
 
@@ -42,10 +43,16 @@ async fn expensive_async(n: u64) -> i32 {
     spawn()
         .then(|_| ic_cdk::println!("Spawned") )
         .delay(Duration::from_secs(2))
-        .then(move |_| {
-            ic_cdk::println!("Executing a call");
-            expensive_call();
-        });
+        .then(|_| ic_cdk::println!("Instruction counter {}", ic_cdk::api::instruction_counter()) )
+        .then(|_| very_expensive_call())
+        .then(|_| ic_cdk::println!("Instruction counter {}", ic_cdk::api::instruction_counter()) )
+        .respawn()
+        .then(|_| ic_cdk::println!("Instruction counter {}", ic_cdk::api::instruction_counter()) )
+        .then(|_| very_expensive_call())
+        .then(|_| ic_cdk::println!("Instruction counter {}", ic_cdk::api::instruction_counter()) )
+        .respawn()
+        .then(|_| ic_cdk::println!("Instruction counter {}", ic_cdk::api::instruction_counter()) );
+
 
     ic_cdk::println!("[canister method] exit");
     12
@@ -127,6 +134,12 @@ mod ic_promise {
             self.then_promise(move |val| {
                 delay(duration).then(move |_| val)
             })
+        }
+
+        /// Returns a new Promise that is resolved in a new cansiter method with 
+        /// fresh instruction counter.
+        pub fn respawn(self) -> Promise<T> {
+            self.delay(Duration::from_secs(0))
         }
     }
 
