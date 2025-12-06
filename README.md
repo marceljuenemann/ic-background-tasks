@@ -1,5 +1,8 @@
 # ic-threads
 
+**Status: There is a working prototype in demo/src/demo_backend/. Just need to add async overloads and
+do lots of cleanups. Maybe rename it to ic-background-tasks?**
+
 Async programming on the Internet Computer comes with various restrictions. From the ic-cdk-exeuctor documentation:
 
 //! The default [`spawn`] function will ensure a task does not outlive the canister method it was spawned in. If
